@@ -1,0 +1,26 @@
+{
+    "name": "lua_ble_hrm",
+    "version": "1.0.0",
+    "description": "BLE Heart Rate Monitor client library for ESP32 with Lua support. Scans, connects, and reads HRM devices via NimBLE central role.",
+    "keywords": "lua, esp32, esp32s3, ble, nimble, hrm, heart rate, central",
+    "autocomplete": "/ble_hrm.json",
+    "authors": [
+        {
+            "name": "Chahil Patel",
+            "email": "chahil@hyperlab.life",
+            "maintainer": true
+        },
+        {
+            "name": "Akshay P Kumar",
+            "email": "akshay@hyperlab.life",
+            "maintainer": true
+        }
+    ],
+    "export": {
+        "include": [
+            "src"
+        ]
+    },
+    "frameworks": ["arduino"],
+    "platforms": ["espressif32"]
+}
