@@ -3,12 +3,32 @@
     {
       "name": "hrm.scan",
       "snippet": "hrm.scan(${1:5})",
-      "description": "hrm.scan(duration_sec) -> table\nBlocking scan for BLE HRM devices (service 0x180D).\n- duration_sec: number (seconds)\nReturns array of {name, mac, rssi} tables.\n\nExample:\n  local devices = hrm.scan(5)\n  for i, d in ipairs(devices) do\n    print(d.name, d.mac, d.rssi)\n  end"
+      "description": "hrm.scan(duration_sec [, callback]) -> table | bool\nScan for BLE HRM devices (service 0x180D).\n\nBlocking (no callback): returns array of {name, mac, rssi} tables.\nAsync (with callback): returns true if background task started.\n  Callback fires on next poll() with one argument: the devices table.\n\nExamples:\n  -- Blocking\n  local devices = hrm.scan(5)\n\n  -- Async\n  hrm.scan(5, function(devices)\n    for i, d in ipairs(devices) do print(d.name) end\n  end)"
+    },
+    {
+      "name": "hrm.scan (async)",
+      "snippet": "hrm.scan(${1:5}, function(devices)\n\t${2:-- handle devices}\nend)",
+      "description": "hrm.scan(duration_sec, callback) -> bool\nAsync scan. Callback fires on next poll() with devices table."
+    },
+    {
+      "name": "hrm.scan_async",
+      "snippet": "hrm.scan_async(${1:5}, function(devices)\n\t${2:-- handle devices}\nend)",
+      "description": "hrm.scan_async(duration_sec, callback) -> bool\nAlias: same as hrm.scan(duration, callback).\nNon-blocking scan for BLE HRM devices. Returns true if task started.\nCallback fires on next poll() with one argument: array of {name, mac, rssi} tables.\nMust call hrm.poll() in your loop to receive results."
     },
     {
       "name": "hrm.connect",
       "snippet": "hrm.connect(\"${1:AA:BB:CC:DD:EE:FF}\")",
-      "description": "hrm.connect(mac) -> bool\nConnect to an HRM device and subscribe to heart rate notifications.\n- mac: string \"AA:BB:CC:DD:EE:FF\"\nReturns true on success. Automatically disconnects any existing connection first."
+      "description": "hrm.connect(mac [, callback]) -> bool\nConnect to an HRM device and subscribe to heart rate notifications.\n\nBlocking (no callback): returns true on success.\nAsync (with callback): returns true if background task started.\n  Callback fires on next poll() with one argument: success (bool).\n\nAutomatically disconnects any existing connection first.\n\nExamples:\n  -- Blocking\n  local ok = hrm.connect(\"AA:BB:CC:DD:EE:FF\")\n\n  -- Async\n  hrm.connect(\"AA:BB:CC:DD:EE:FF\", function(ok)\n    if ok then print(\"Connected!\") end\n  end)"
+    },
+    {
+      "name": "hrm.connect (async)",
+      "snippet": "hrm.connect(\"${1:AA:BB:CC:DD:EE:FF}\", function(success)\n\t${2:-- handle result}\nend)",
+      "description": "hrm.connect(mac, callback) -> bool\nAsync connect. Callback fires on next poll() with success bool."
+    },
+    {
+      "name": "hrm.connect_async",
+      "snippet": "hrm.connect_async(\"${1:AA:BB:CC:DD:EE:FF}\", function(success)\n\t${2:-- handle result}\nend)",
+      "description": "hrm.connect_async(mac, callback) -> bool\nAlias: same as hrm.connect(mac, callback).\nNon-blocking connect to an HRM device. Returns true if task started.\nCallback fires on next poll() with one argument: bool (true=connected).\nMust call hrm.poll() in your loop to receive results."
     },
     {
       "name": "hrm.disconnect",
@@ -23,22 +43,22 @@
     {
       "name": "hrm.read",
       "snippet": "hrm.read()",
-      "description": "hrm.read() -> table | nil\nNon-blocking dequeue of one HRM measurement from the queue.\nReturns {bpm=number, contact=bool, rr={float,...}} or nil if queue is empty.\n- bpm: heart rate in beats per minute\n- contact: true if sensor has skin contact\n- rr: array of RR intervals in seconds (may be empty)\n\nIMPORTANT: Do NOT call hrm.poll() before hrm.read().\npoll() drains the same queue for callbacks, leaving read() with nil.\nUse EITHER read() OR on_data()+poll(), not both.\n\nExample:\n  local d = hrm.read()\n  if d then\n    print(\"BPM:\", d.bpm, \"Contact:\", d.contact)\n    for _, rr in ipairs(d.rr) do print(\"RR:\", rr) end\n  end"
+      "description": "hrm.read() -> table | nil\nNon-blocking dequeue of one HRM measurement from the queue.\nReturns {bpm=number, contact=bool, rr={float,...}} or nil if queue is empty.\n\nIMPORTANT: Do NOT call hrm.poll() before hrm.read().\npoll() drains the same queue for callbacks, leaving read() with nil.\nUse EITHER read() OR on_data()+poll(), not both."
     },
     {
       "name": "hrm.on_data",
       "snippet": "hrm.on_data(function(bpm, contact, rr)\n\t${1:-- handle}\nend)",
-      "description": "hrm.on_data(callback)\nRegister Lua callback for HRM data. Fired by poll().\n- callback: function(bpm: number, contact: bool, rr: table)\nMust pass a function. Calling on_data() with no argument clears the callback.\n\nIMPORTANT: Use on_data()+poll() OR read(), not both.\nBoth consume from the same queue.\n\nExample:\n  hrm.on_data(function(bpm, contact, rr)\n    print(\"BPM:\", bpm)\n  end)\n  -- then in loop: hrm.poll()"
+      "description": "hrm.on_data(callback)\nRegister Lua callback for HRM data. Fired by poll().\n- callback: function(bpm: number, contact: bool, rr: table)\nCall with no argument to clear the callback.\n\nIMPORTANT: Use on_data()+poll() OR read(), not both."
     },
     {
       "name": "hrm.poll",
       "snippet": "hrm.poll()",
-      "description": "hrm.poll()\nDrain HRM data queue and fire the callback registered with on_data().\nOnly use with on_data(). Do NOT use with read() — they share the same queue.\n\nExample:\n  hrm.on_data(function(bpm, contact, rr) print(bpm) end)\n  while true do\n    hrm.poll()\n    delay(50)\n  end"
+      "description": "hrm.poll()\nDrain all pending queues and fire registered callbacks.\nHandles: on_data HRM measurements, scan async results, connect async results.\nCall regularly in your main loop (every 50-100ms)."
     },
     {
       "name": "hrm.get_sensor_location",
       "snippet": "hrm.get_sensor_location()",
-      "description": "hrm.get_sensor_location() -> string\nReturns body sensor location read from the HRM device.\nPossible values: \"other\", \"chest\", \"wrist\", \"finger\", \"hand\", \"ear_lobe\", \"foot\", \"unknown\".\nReturns \"unknown\" if not connected or sensor doesn't report location."
+      "description": "hrm.get_sensor_location() -> string\nReturns body sensor location read from the HRM device.\nPossible values: \"other\", \"chest\", \"wrist\", \"finger\", \"hand\", \"ear_lobe\", \"foot\", \"unknown\"."
     }
   ]
 }

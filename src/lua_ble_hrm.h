@@ -45,10 +45,16 @@ void ble_hrm_disconnect_c(void);
 bool ble_hrm_is_connected_c(void);
 
 // ============================================================================
+// C API — Async Scan & Connect
+// ============================================================================
+bool ble_hrm_scan_async_c(uint32_t duration_sec);
+bool ble_hrm_connect_async_c(const char *mac_str);
+
+// ============================================================================
 // C API — Data
 // ============================================================================
 bool ble_hrm_read_c(ble_hrm_data_t *out);   // non-blocking dequeue
-void ble_hrm_poll_c(void);                   // drain queue, fire Lua callbacks
+void ble_hrm_poll_c(void);                   // drain queue, fire Lua callbacks (+ async results)
 
 // ============================================================================
 // C API — Info
