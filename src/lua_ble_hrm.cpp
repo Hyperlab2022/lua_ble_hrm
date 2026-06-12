@@ -4,6 +4,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <cstring>
+#include <cctype>
 
 extern "C" {
     #include "lua.h"
@@ -37,6 +38,10 @@ static ble_hrm_scan_result_t s_async_scan_results[16];
 static int                   s_async_scan_count   = 0;
 static bool                  s_async_connect_ok   = false;
 
+static ble_hrm_scan_result_t s_known_devices[16];
+static uint8_t               s_known_addr_types[16];
+static int                   s_known_device_count = 0;
+
 // HRM Service and Characteristic UUIDs
 static const NimBLEUUID HRM_SERVICE_UUID((uint16_t)0x180D);
 static const NimBLEUUID HRM_MEASUREMENT_UUID((uint16_t)0x2A37);
@@ -47,6 +52,45 @@ static const char* SENSOR_LOCATIONS[] = {
     "other", "chest", "wrist", "finger", "hand", "ear_lobe", "foot"
 };
 static const int NUM_SENSOR_LOCATIONS = sizeof(SENSOR_LOCATIONS) / sizeof(SENSOR_LOCATIONS[0]);
+
+static void uppercase_mac(char *mac) {
+    for (int i = 0; mac && mac[i]; i++) {
+        mac[i] = (char)toupper((unsigned char)mac[i]);
+    }
+}
+
+static void remember_device_type(const char *mac, uint8_t type) {
+    if (!mac || !mac[0]) return;
+
+    for (int i = 0; i < s_known_device_count; i++) {
+        if (strcmp(s_known_devices[i].mac, mac) == 0) {
+            s_known_addr_types[i] = type;
+            return;
+        }
+    }
+
+    if (s_known_device_count >= 16) return;
+    strncpy(s_known_devices[s_known_device_count].mac, mac,
+            sizeof(s_known_devices[s_known_device_count].mac) - 1);
+    s_known_devices[s_known_device_count].mac[sizeof(s_known_devices[s_known_device_count].mac) - 1] = '\0';
+    s_known_addr_types[s_known_device_count] = type;
+    s_known_device_count++;
+}
+
+static uint8_t get_known_device_type(const char *mac) {
+    if (!mac) return BLE_ADDR_PUBLIC;
+    char normalized[18];
+    strncpy(normalized, mac, sizeof(normalized) - 1);
+    normalized[sizeof(normalized) - 1] = '\0';
+    uppercase_mac(normalized);
+
+    for (int i = 0; i < s_known_device_count; i++) {
+        if (strcmp(s_known_devices[i].mac, normalized) == 0) {
+            return s_known_addr_types[i];
+        }
+    }
+    return BLE_ADDR_PUBLIC;
+}
 
 // ============================================================================
 // HRM Measurement Parser
@@ -124,8 +168,8 @@ static void hrm_notify_cb(NimBLERemoteCharacteristic *pChar, uint8_t *pData, siz
 // ============================================================================
 
 class HrmClientCallbacks : public NimBLEClientCallbacks {
-    void onDisconnect(NimBLEClient *pClient) override {
-        Serial.println("[HRM] Disconnected");
+    void onDisconnect(NimBLEClient *pClient, int reason) override {
+        Serial.printf("[HRM] Disconnected, reason=%d\n", reason);
         s_connected = false;
         s_pHrmChar = nullptr;
         s_pLocChar = nullptr;
@@ -152,41 +196,40 @@ int ble_hrm_scan_c(uint32_t duration_sec, ble_hrm_scan_result_t *results, int ma
     pScan->setWindow(99);
 
     Serial.printf("[HRM] Scanning for %d seconds...\n", duration_sec);
-    NimBLEScanResults scanResults = pScan->start(duration_sec, false);
+    if (!pScan->start(duration_sec, false)) {
+        Serial.println("[HRM] Scan failed");
+        return 0;
+    }
+    NimBLEScanResults scanResults = pScan->getResults();
 
     int count = 0;
     for (int i = 0; i < scanResults.getCount() && count < max_results; i++) {
-        NimBLEAdvertisedDevice device = scanResults.getDevice(i);
+        const NimBLEAdvertisedDevice *device = scanResults.getDevice(i);
+        if (!device) continue;
 
-        // Filter for Heart Rate Service UUID
-        if (device.isAdvertisingService(HRM_SERVICE_UUID)) {
-            ble_hrm_scan_result_t *r = &results[count];
+        ble_hrm_scan_result_t *r = &results[count];
 
-            // Copy name
-            std::string name = device.getName();
-            strncpy(r->name, name.c_str(), sizeof(r->name) - 1);
-            r->name[sizeof(r->name) - 1] = '\0';
+        // Copy name
+        std::string name = device->getName();
+        strncpy(r->name, name.c_str(), sizeof(r->name) - 1);
+        r->name[sizeof(r->name) - 1] = '\0';
 
-            // Copy MAC
-            strncpy(r->mac, device.getAddress().toString().c_str(), sizeof(r->mac) - 1);
-            r->mac[sizeof(r->mac) - 1] = '\0';
+        // Copy MAC
+        strncpy(r->mac, device->getAddress().toString().c_str(), sizeof(r->mac) - 1);
+        r->mac[sizeof(r->mac) - 1] = '\0';
+        uppercase_mac(r->mac);
+        remember_device_type(r->mac, device->getAddress().getType());
 
-            // Convert MAC to uppercase
-            for (int j = 0; r->mac[j]; j++) {
-                if (r->mac[j] >= 'a' && r->mac[j] <= 'f') {
-                    r->mac[j] -= 32;
-                }
-            }
+        r->rssi = device->getRSSI();
+        r->is_hrm = device->isAdvertisingService(HRM_SERVICE_UUID);
+        count++;
 
-            r->rssi = device.getRSSI();
-            count++;
-
-            Serial.printf("[HRM] Found: %s [%s] RSSI=%d\n", r->name, r->mac, r->rssi);
-        }
+        Serial.printf("[HRM] Found: %s [%s] RSSI=%d hrm=%d\n",
+                      r->name, r->mac, r->rssi, r->is_hrm);
     }
 
     pScan->clearResults();
-    Serial.printf("[HRM] Scan complete, found %d HRM device(s)\n", count);
+    Serial.printf("[HRM] Scan complete, found %d BLE device(s)\n", count);
     return count;
 }
 
@@ -215,7 +258,7 @@ bool ble_hrm_connect_c(const char *mac_str) {
 
     Serial.printf("[HRM] Connecting to %s...\n", mac_str);
 
-    NimBLEAddress addr(mac_str);
+    NimBLEAddress addr(std::string(mac_str), get_known_device_type(mac_str));
     if (!s_pClient->connect(addr)) {
         Serial.println("[HRM] Connection failed");
         NimBLEDevice::deleteClient(s_pClient);
@@ -429,13 +472,15 @@ void ble_hrm_poll_c(void) {
                 // Build results table
                 lua_createtable(s_lua_state, s_async_scan_count, 0);
                 for (int i = 0; i < s_async_scan_count; i++) {
-                    lua_createtable(s_lua_state, 0, 3);
+                    lua_createtable(s_lua_state, 0, 4);
                     lua_pushstring(s_lua_state, s_async_scan_results[i].name);
                     lua_setfield(s_lua_state, -2, "name");
                     lua_pushstring(s_lua_state, s_async_scan_results[i].mac);
                     lua_setfield(s_lua_state, -2, "mac");
                     lua_pushinteger(s_lua_state, s_async_scan_results[i].rssi);
                     lua_setfield(s_lua_state, -2, "rssi");
+                    lua_pushboolean(s_lua_state, s_async_scan_results[i].is_hrm);
+                    lua_setfield(s_lua_state, -2, "is_hrm");
                     lua_rawseti(s_lua_state, -2, i + 1);
                 }
 
@@ -508,7 +553,7 @@ static int l_scan(lua_State *L) {
 
     lua_createtable(L, count, 0);
     for (int i = 0; i < count; i++) {
-        lua_createtable(L, 0, 3);
+        lua_createtable(L, 0, 4);
 
         lua_pushstring(L, results[i].name);
         lua_setfield(L, -2, "name");
@@ -518,6 +563,9 @@ static int l_scan(lua_State *L) {
 
         lua_pushinteger(L, results[i].rssi);
         lua_setfield(L, -2, "rssi");
+
+        lua_pushboolean(L, results[i].is_hrm);
+        lua_setfield(L, -2, "is_hrm");
 
         lua_rawseti(L, -2, i + 1);
     }

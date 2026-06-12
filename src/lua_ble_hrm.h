@@ -30,6 +30,7 @@ typedef struct {
     char name[32];
     char mac[18];   // "AA:BB:CC:DD:EE:FF\0"
     int  rssi;
+    bool is_hrm;    // true when the advertisement includes HRM service 0x180D
 } ble_hrm_scan_result_t;
 
 // ============================================================================
