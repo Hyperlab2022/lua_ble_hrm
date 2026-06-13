@@ -12,6 +12,13 @@ struct lua_State;
 // Queue depth for HRM measurements
 #define BLE_HRM_QUEUE_SIZE 16
 
+// Sentinel address type meaning "unknown": connect tries cached scan type when
+// available, then public, then random.
+#define BLE_HRM_ADDR_TYPE_AUTO 0xFF
+
+// Max devices returned to Lua from a scan.
+#define BLE_HRM_SCAN_RESULT_LIMIT 64
+
 // ============================================================================
 // Data Types
 // ============================================================================
@@ -30,6 +37,7 @@ typedef struct {
     char name[32];
     char mac[18];   // "AA:BB:CC:DD:EE:FF\0"
     int  rssi;
+    uint8_t addr_type;  // BLE peer address type from scan (0=public, 1=random)
     bool is_hrm;    // true when the advertisement includes HRM service 0x180D
 } ble_hrm_scan_result_t;
 
@@ -41,15 +49,16 @@ int  ble_hrm_scan_c(uint32_t duration_sec, ble_hrm_scan_result_t *results, int m
 // ============================================================================
 // C API — Connection
 // ============================================================================
-bool ble_hrm_connect_c(const char *mac_str);
+bool ble_hrm_connect_c(const char *mac_str, uint8_t addr_type = BLE_HRM_ADDR_TYPE_AUTO);
 void ble_hrm_disconnect_c(void);
 bool ble_hrm_is_connected_c(void);
+uint8_t ble_hrm_get_addr_type_c(void);
 
 // ============================================================================
 // C API — Async Scan & Connect
 // ============================================================================
 bool ble_hrm_scan_async_c(uint32_t duration_sec);
-bool ble_hrm_connect_async_c(const char *mac_str);
+bool ble_hrm_connect_async_c(const char *mac_str, uint8_t addr_type = BLE_HRM_ADDR_TYPE_AUTO);
 
 // ============================================================================
 // C API — Data
